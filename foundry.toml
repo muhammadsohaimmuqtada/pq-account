@@ -1,0 +1,11 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.30"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 10000
+# ML-DSA verification is gas-heavy; give tests headroom
+gas_limit = 300000000
+fs_permissions = [{ access = "read-write", path = "./" }]

@@ -1,0 +1,8 @@
+@account-abstraction/=lib/account-abstraction/
+@openzeppelin/=lib/openzeppelin-contracts/
+ETHDILITHIUM/=lib/ethdilithium/
+sstore2/=lib/sstore2/contracts/
+InterfaceVerifier/=lib/InterfaceVerifier/src/
+forge-std/=lib/forge-std/src/
+ds-test/=lib/forge-std/lib/ds-test/src/
+sp1-verifier/=lib/sp1-verifier/src/
