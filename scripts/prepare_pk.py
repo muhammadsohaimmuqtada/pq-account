@@ -21,7 +21,8 @@ def main():
     if len(sys.argv) != 2:
         print(__doc__)
         sys.exit(2)
-    pk = open(sys.argv[1], "rb").read()
+    with open(sys.argv[1], "rb") as pk_file:
+        pk = pk_file.read()
     assert len(pk) == 1312, f"expected 1312-byte ML-DSA-44 pk, got {len(pk)}"
 
     rho, t1 = D._unpack_pk(pk)

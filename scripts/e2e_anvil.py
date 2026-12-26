@@ -9,7 +9,7 @@
   -> EntryPoint.handleOps executes the call
   -> counter incremented + gas parsed from UserOperationEvent
 
-EOA/owner = anvil default account #0 (0xf39F...92266).
+EOA/owner = the account derived from ANVIL_PRIVATE_KEY.
 """
 import json
 import os
@@ -19,8 +19,9 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, "/home/kali/.zcode/workspace/default/pq-signer-spike/host")
-from pq_client import fetch_keys, device_sign
+signer_host = os.environ.get("PQ_SIGNER_HOST")
+if signer_host:
+    sys.path.insert(0, signer_host)
 
 from web3 import Web3
 from eth_abi import encode as abi_encode, decode as abi_decode
@@ -28,13 +29,17 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 
 RPC = "http://127.0.0.1:8545"
-EOA_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-EOA = Web3.to_checksum_address("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-SERIAL = "/dev/ttyUSB0"
+EOA_KEY = os.environ.get("ANVIL_PRIVATE_KEY")
+SERIAL = os.environ.get("SIGNER_SERIAL", "/dev/ttyUSB0")
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 w3 = Web3(Web3.HTTPProvider(RPC))
-assert w3.is_connected(), "anvil not reachable"
+if not w3.is_connected():
+    raise RuntimeError("Anvil is not reachable at http://127.0.0.1:8545")
+if not EOA_KEY:
+    raise RuntimeError("Set ANVIL_PRIVATE_KEY to the private key for the Anvil deployment account")
+
+EOA = Account.from_key(EOA_KEY).address
 
 ENV = dict(os.environ)
 ENV["PATH"] = os.path.expanduser("~/.foundry/bin") + ":" + ENV["PATH"]
@@ -107,6 +112,12 @@ def main():
     else:
         print("[1/7] opening serial session and fetching device keys ...")
         import serial
+        try:
+            from pq_client import fetch_keys, device_sign
+        except ImportError as exc:
+            raise RuntimeError(
+                "Hardware signing requires pq_client. Set PQ_SIGNER_HOST to its host module directory."
+            ) from exc
         ser = serial.Serial(SERIAL, 115200, timeout=1)
         ser.dtr = False
         ser.rts = False
@@ -116,15 +127,16 @@ def main():
 
     # 2. encode the pk for setKey (same session's keys)
     print("[2/7] encoding pk for the verifier (prepare_pk.py) ...")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
+    with tempfile.NamedTemporaryFile(suffix=".bin") as f:
         f.write(mldsa_pk)
+        f.flush()
         pk_file = f.name
-    r = subprocess.run(["/usr/bin/python3", os.path.join(PROJECT, "scripts", "prepare_pk.py"), pk_file],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        print(r.stderr[-1500:])
-        raise RuntimeError("prepare_pk failed")
-    pk_tuple = bytes.fromhex(r.stdout.strip())
+        r = subprocess.run(["/usr/bin/python3", os.path.join(PROJECT, "scripts", "prepare_pk.py"), pk_file],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stderr[-1500:])
+            raise RuntimeError("prepare_pk failed")
+        pk_tuple = bytes.fromhex(r.stdout.strip())
     print(f"      ABI tuple: {len(pk_tuple)} B")
 
     # 3. deploy

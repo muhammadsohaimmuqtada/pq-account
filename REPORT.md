@@ -1,6 +1,6 @@
 # End-to-End Hybrid Post-Quantum Hardware Signing and Smart Account Architecture on Ethereum: Microcontroller Implementation, On-Chain EVM Verification, and zkVM Proof Compression
 
-**Author / Engineering Team:** Antigravity Research Lab & Muhammad Sohaim Muqtada  
+**Engineering Team:** Research Development Team
 **Target Architecture:** ESP32-S3 (Xtensa Dual-Core @ 240 MHz, 8 MB PSRAM) + Ethereum Sepolia (ERC-4337 v0.7) + SP1 zkVM (RISC-V Groth16)  
 **Date:** September 2026  
 **Status:** Completed Research & Empirical Live-Chain Demonstration  

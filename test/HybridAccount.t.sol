@@ -167,7 +167,10 @@ contract HybridAccountTest is Test {
             keccak256("UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)");
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter == address(entryPoint) && logs[i].topics[0] == eventSig) {
-                (uint256 actualGasCost, uint256 actualGasUsed) = abi.decode(logs[i].data, (uint256, uint256));
+                (uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed) =
+                    abi.decode(logs[i].data, (uint256, bool, uint256, uint256));
+                assertEq(nonce, 0, "unexpected user operation nonce");
+                assertTrue(success, "EntryPoint reported user operation failure");
                 emit log_named_uint("GAS handleOps actualGasUsed", actualGasUsed);
                 emit log_named_uint("GAS handleOps actualGasCost (wei)", actualGasCost);
             }

@@ -2,6 +2,12 @@
 cache/
 out/
 
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
 # Ignores development broadcast logs
 !/broadcast
 /broadcast/*/31337/
@@ -12,3 +18,10 @@ docs/
 
 # Dotenv file
 .env
+.env.*
+!.env.example
+
+# Deployment credentials
+scripts/.deployer_key
+*.pem
+*.keystore

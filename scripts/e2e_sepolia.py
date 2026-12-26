@@ -2,7 +2,8 @@
 """Live end-to-end on REAL Sepolia with the ESP32 signing the userOpHash.
 
 Prereqs:
-  - a funded deployer key at scripts/.deployer_key (hex, 0600)
+  - DEPLOYER_PRIVATE_KEY set to a funded testnet key
+  - SEPOLIA_RPC set to a reachable Sepolia RPC
   - the board on /dev/ttyUSB0
 Uses the canonical ERC-4337 v0.7 EntryPoint already on Sepolia.
 Deploys: verifier, HybridAccount impl+proxy, Counter; registers the device
@@ -16,23 +17,31 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, "/home/kali/.zcode/workspace/default/pq-signer-spike/host")
-from pq_client import fetch_keys, device_sign
+signer_host = os.environ.get("PQ_SIGNER_HOST")
+if signer_host:
+    sys.path.insert(0, signer_host)
 
 from web3 import Web3
 from eth_abi import encode as abi_encode, decode as abi_decode
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-RPC = os.environ.get("SEPOLIA_RPC", "https://ethereum-sepolia-rpc.publicnode.com")
-KEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".deployer_key")
+RPC = os.environ.get("SEPOLIA_RPC")
+DEPLOYER_KEY = os.environ.get("DEPLOYER_PRIVATE_KEY")
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CANONICAL_EP = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
-SERIAL = "/dev/ttyUSB0"
+SERIAL = os.environ.get("SIGNER_SERIAL", "/dev/ttyUSB0")
+
+if not RPC:
+    raise RuntimeError("Set SEPOLIA_RPC to a Sepolia RPC URL")
+if not DEPLOYER_KEY:
+    raise RuntimeError("Set DEPLOYER_PRIVATE_KEY to a testnet deployment private key")
 
 w3 = Web3(Web3.HTTPProvider(RPC))
-assert w3.is_connected(), "Sepolia RPC not reachable"
-assert w3.eth.chain_id == 11155111, f"wrong chain: {w3.eth.chain_id}"
+if not w3.is_connected():
+    raise RuntimeError("Sepolia RPC is not reachable")
+if w3.eth.chain_id != 11155111:
+    raise RuntimeError(f"wrong chain: {w3.eth.chain_id}")
 
 ENV = dict(os.environ)
 ENV["PATH"] = os.path.expanduser("~/.foundry/bin") + ":" + ENV["PATH"]
@@ -44,7 +53,7 @@ def sel(signature):
 
 def forge_create(artifact, args=None):
     cmd = ["forge", "create", artifact, "--rpc-url", RPC,
-           "--private-key", open(KEY_FILE).read().strip(), "--broadcast"]
+           "--private-key", DEPLOYER_KEY, "--broadcast"]
     if args:
         cmd += ["--constructor-args"] + args
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT, env=ENV)
@@ -58,7 +67,7 @@ def forge_create(artifact, args=None):
 
 
 def send(to, data=b"", value=0, gas=1_000_000):
-    eoa = Account.from_key(open(KEY_FILE).read().strip()).address
+    eoa = Account.from_key(DEPLOYER_KEY).address
     base = w3.eth.get_block("latest")["baseFeePerGas"]
     tx = {
         "to": Web3.to_checksum_address(to) if to else None,
@@ -70,7 +79,7 @@ def send(to, data=b"", value=0, gas=1_000_000):
         "chainId": 11155111,
         "nonce": w3.eth.get_transaction_count(eoa),
     }
-    signed = Account.sign_transaction(tx, open(KEY_FILE).read().strip())
+    signed = Account.sign_transaction(tx, DEPLOYER_KEY)
     h = w3.eth.send_raw_transaction(signed.raw_transaction)
     print(f"      tx {h.hex()} sent, waiting ...")
     rc = w3.eth.wait_for_transaction_receipt(h, timeout=300)
@@ -93,7 +102,7 @@ OP_TUPLE = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
 
 def main():
     print("=== live e2e: hybrid PQ account on SEPOLIA ===")
-    eoa = Account.from_key(open(KEY_FILE).read().strip()).address
+    eoa = Account.from_key(DEPLOYER_KEY).address
     bal = w3.eth.get_balance(eoa)
     print(f"deployer {eoa} | balance {bal / 10**18:.4f} ETH")
     assert bal >= 3 * 10**16, "fund the deployer first (Chainlink or Google Cloud faucet)"
@@ -111,6 +120,12 @@ def main():
     else:
         print("[1/7] opening serial session; fetching the device's ML-DSA-44 key ...")
         import serial
+        try:
+            from pq_client import fetch_keys, device_sign
+        except ImportError as exc:
+            raise RuntimeError(
+                "Hardware signing requires pq_client. Set PQ_SIGNER_HOST to its host module directory."
+            ) from exc
         ser = serial.Serial(SERIAL, 115200, timeout=1)
         ser.dtr = False
         ser.rts = False
@@ -128,15 +143,16 @@ def main():
         print(f"      device pk: {len(mldsa_pk)} B, head {mldsa_pk[:8].hex()}")
 
     print("[2/7] encoding pk for the verifier ...")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
+    with tempfile.NamedTemporaryFile(suffix=".bin") as f:
         f.write(mldsa_pk)
+        f.flush()
         pk_file = f.name
-    r = subprocess.run(["/usr/bin/python3", os.path.join(PROJECT, "scripts", "prepare_pk.py"), pk_file],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        print(r.stderr[-1500:])
-        raise RuntimeError("prepare_pk failed")
-    pk_tuple = bytes.fromhex(r.stdout.strip())
+        r = subprocess.run(["/usr/bin/python3", os.path.join(PROJECT, "scripts", "prepare_pk.py"), pk_file],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stderr[-1500:])
+            raise RuntimeError("prepare_pk failed")
+        pk_tuple = bytes.fromhex(r.stdout.strip())
     print(f"      ABI tuple: {len(pk_tuple)} B")
 
     print("[3/7] deploying verifier, account implementation, counter ...")
@@ -157,7 +173,10 @@ def main():
     init = sel("initialize(address,bytes)") + abi_encode(["address", "bytes"], [eoa, pointer20])
     account = forge_create("lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol:ERC1967Proxy",
                            args=[impl, "0x" + init.hex()])
-    deposit = min(2 * 10**16, w3.eth.get_balance(eoa) - 15 * 10**15)
+    available = w3.eth.get_balance(eoa)
+    deposit = min(2 * 10**16, available - 15 * 10**15)
+    if deposit <= 0:
+        raise RuntimeError("insufficient balance to fund the smart account and cover deployment gas")
     send(entry_point, sel("depositTo(address)") + abi_encode(["address"], [account]), value=deposit)
     print(f"      smart account: {account} | deposit {deposit / 10**18:.3f} ETH")
 
@@ -183,7 +202,7 @@ def main():
         print(f"      device ML-DSA sig: {len(mldsa_sig)} B")
 
     print("[6/7] EOA signs the same hash; submitting handleOps to SEPOLIA ...")
-    classical = Account.sign_message(encode_defunct(user_op_hash), open(KEY_FILE).read().strip())
+    classical = Account.sign_message(encode_defunct(user_op_hash), DEPLOYER_KEY)
     csig = classical.r.to_bytes(32, "big") + classical.s.to_bytes(32, "big") + bytes([classical.v])
     signed_op = op[:8] + (csig + mldsa_sig,)
     handle = sel(f"handleOps({OP_TUPLE}[],address)") + abi_encode(
@@ -196,7 +215,7 @@ def main():
     event_topic = Web3.keccak(text="UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)")
     gas_used = gas_cost = success = None
     for log in rc["logs"]:
-        if log["address"] == account and log["topics"][0] == event_topic:
+        if log["address"] == entry_point and log["topics"][0] == event_topic:
             _, success, gas_cost, gas_used = abi_decode(
                 ["uint256", "bool", "uint256", "uint256"], bytes(log["data"]))
     print()
